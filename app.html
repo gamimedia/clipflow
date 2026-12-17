@@ -1,0 +1,136 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ClipFlow Publisher</title>
+<style>
+body{font-family:-apple-system,Helvetica,Arial,sans-serif;max-width:960px;margin:0 auto;padding:24px;color:#222;background:#fafafa}
+header{display:flex;align-items:center;gap:12px;margin-bottom:20px}header img{width:44px;height:44px;border-radius:10px}
+h1{font-size:22px;margin:0}h2{font-size:16px;margin:0 0 10px}
+.card{background:#fff;border:1px solid #e5e5e5;border-radius:12px;padding:16px;margin-bottom:16px}
+.row{display:flex;gap:16px;flex-wrap:wrap}.col{flex:1;min-width:280px}
+button{background:#fe2c55;color:#fff;border:0;border-radius:8px;padding:10px 16px;font-size:14px;cursor:pointer}
+button:disabled{background:#ccc;cursor:not-allowed}button.sec{background:#fff;color:#222;border:1px solid #ccc}
+.acc{display:flex;align-items:center;gap:8px;padding:8px;border:1px solid #eee;border-radius:8px;margin:6px 0;cursor:pointer}
+.acc.sel{border-color:#fe2c55;background:#fff0f3}.acc img{width:32px;height:32px;border-radius:50%}
+.clip{padding:6px 8px;border-radius:6px;cursor:pointer}.clip.sel{background:#fff0f3;color:#fe2c55}
+video{width:100%;max-height:420px;background:#000;border-radius:8px}
+label{display:block;margin:10px 0 4px;font-weight:600;font-size:13px}
+textarea,select{width:100%;box-sizing:border-box;padding:8px;border:1px solid #ccc;border-radius:8px;font:inherit}
+.chk{display:flex;align-items:center;gap:8px;margin:6px 0;font-weight:400}
+.note{font-size:12px;color:#666}.err{color:#c00;font-size:13px}.ok{color:#080;font-size:13px}
+.sub{margin-left:24px}
+</style></head><body>
+<header><img src="clipflow_icon.png" alt=""><div><h1>ClipFlow Publisher</h1><div class="note" id="mode"></div></div></header>
+<div id="offline" class="card err" hidden>The local ClipFlow server is not running on this computer (127.0.0.1:8765).</div>
+
+<div class="row">
+ <div class="col">
+  <div class="card"><h2>1. TikTok accounts</h2>
+   <div id="accounts" class="note">Loading…</div>
+   <button id="connect" style="margin-top:8px">Connect a TikTok account</button>
+  </div>
+  <div class="card"><h2>2. Clip</h2><div id="clips" class="note">Loading…</div></div>
+ </div>
+ <div class="col">
+  <div class="card"><h2>3. Post to TikTok</h2>
+   <div id="creator" class="note">Select an account and a clip.</div>
+   <video id="preview" controls hidden></video>
+   <label for="title">Caption</label>
+   <textarea id="title" rows="3" maxlength="2200" placeholder="Write a caption…"></textarea>
+   <label for="privacy">Who can view this video</label>
+   <select id="privacy"><option value="" selected disabled>Select privacy</option></select>
+   <label>Allow users to</label>
+   <span class="chk"><input type="checkbox" id="c_comment"><span>Comment</span></span>
+   <span class="chk"><input type="checkbox" id="c_duet"><span>Duet</span></span>
+   <span class="chk"><input type="checkbox" id="c_stitch"><span>Stitch</span></span>
+   <label>Content disclosure</label>
+   <span class="chk"><input type="checkbox" id="disclose"><span>Disclose video content (promotes a brand, product or service)</span></span>
+   <div id="discl" class="sub" hidden>
+    <span class="chk"><input type="checkbox" id="b_own"><span>Your brand – labeled “Promotional content”</span></span>
+    <span class="chk"><input type="checkbox" id="b_paid"><span>Branded content – labeled “Paid partnership”</span></span>
+    <div class="note" id="disclnote"></div>
+   </div>
+   <p class="note" id="consent">By posting, you agree to TikTok's <a href="https://www.tiktok.com/legal/page/global/music-usage-confirmation/en" target="_blank">Music Usage Confirmation</a>.</p>
+   <button id="postbtn" disabled>Post</button>
+   <div id="result" style="margin-top:10px"></div>
+  </div>
+ </div>
+</div>
+<p class="note"><a href="terms.html">Terms of Service</a> · <a href="privacy.html">Privacy Policy</a></p>
+
+<script>
+const S='http://127.0.0.1:8765', $=id=>document.getElementById(id);
+let cfg, account=null, clip=null, info=null;
+const api=(p,b)=>fetch(S+p,b?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)}:{}).then(r=>r.json());
+
+async function init(){
+  try{cfg=await api('/api/config')}catch(e){$('offline').hidden=false;return}
+  $('mode').textContent=cfg.mode==='sandbox'?'Sandbox mode':'';
+  const q=new URLSearchParams(location.search);
+  if(q.get('code')){
+    if(q.get('state')!==sessionStorage.getItem('state')){$('result').innerHTML='<p class="err">Login state mismatch, try again.</p>'}
+    else{const r=await api('/api/exchange',{code:q.get('code')});
+      $('result').innerHTML=r.error?`<p class="err">${r.error.message||r.error}</p>`:`<p class="ok">Connected ${r.display_name}.</p>`}
+    history.replaceState(null,'',location.pathname);
+  }
+  loadAccounts(); loadClips();
+}
+async function loadAccounts(){
+  const a=await api('/api/accounts');
+  $('accounts').innerHTML=a.length?'':'No account connected yet.';
+  a.forEach(x=>{const d=document.createElement('div');d.className='acc';
+    d.innerHTML=`<img src="${x.avatar_url||'clipflow_icon.png'}" alt=""><span>${x.display_name||x.open_id}</span>`;
+    d.onclick=()=>{document.querySelectorAll('.acc').forEach(e=>e.classList.remove('sel'));d.classList.add('sel');account=x;loadCreator()};
+    $('accounts').appendChild(d)});
+}
+async function loadClips(){
+  const c=await api('/api/clips');
+  $('clips').innerHTML=c.length?'':'No clips in the queue.';
+  c.forEach(x=>{const d=document.createElement('div');d.className='clip';d.textContent=`${x.name} (${(x.size/1048576).toFixed(1)} MB)`;
+    d.onclick=()=>{document.querySelectorAll('.clip').forEach(e=>e.classList.remove('sel'));d.classList.add('sel');clip=x;
+      $('preview').src=S+'/clips/'+encodeURIComponent(x.name);$('preview').hidden=false;check()};
+    $('clips').appendChild(d)});
+}
+async function loadCreator(){
+  $('creator').textContent='Loading creator info…';
+  const r=await api('/api/creator_info',{open_id:account.open_id});
+  if(r.error&&r.error.code!=='ok'){$('creator').innerHTML=`<span class="err">${r.error.message||r.error.code}</span>`;info=null;check();return}
+  info=r.data;
+  $('creator').innerHTML=`Posting as <b>${info.creator_nickname}</b> (@${info.creator_username}). Max video length: ${info.max_video_post_duration_sec}s.`;
+  $('privacy').innerHTML='<option value="" selected disabled>Select privacy</option>'+
+    info.privacy_level_options.map(o=>`<option value="${o}">${{PUBLIC_TO_EVERYONE:'Everyone',MUTUAL_FOLLOW_FRIENDS:'Friends',FOLLOWER_OF_CREATOR:'Followers',SELF_ONLY:'Only me'}[o]||o}</option>`).join('');
+  [['c_comment','comment_disabled'],['c_duet','duet_disabled'],['c_stitch','stitch_disabled']].forEach(([id,k])=>{$(id).checked=false;$(id).disabled=!!info[k]});
+  check();
+}
+function check(){
+  const dur=$('preview').duration, tooLong=info&&dur&&dur>info.max_video_post_duration_sec;
+  const own=$('b_own').checked, paid=$('b_paid').checked, disc=$('disclose').checked;
+  $('discl').hidden=!disc;
+  const selfOpt=[...$('privacy').options].find(o=>o.value==='SELF_ONLY'); if(selfOpt) selfOpt.disabled=paid;
+  if(paid&&$('privacy').value==='SELF_ONLY') $('privacy').value='';
+  $('disclnote').textContent=disc&&!own&&!paid?'You need to indicate if your content promotes yourself, a third party, or both.':
+    paid?'Branded content visibility cannot be set to private.':'';
+  $('consent').innerHTML=paid?`By posting, you agree to TikTok's <a href="https://www.tiktok.com/legal/page/global/bc-policy/en" target="_blank">Branded Content Policy</a> and <a href="https://www.tiktok.com/legal/page/global/music-usage-confirmation/en" target="_blank">Music Usage Confirmation</a>.`:
+    `By posting, you agree to TikTok's <a href="https://www.tiktok.com/legal/page/global/music-usage-confirmation/en" target="_blank">Music Usage Confirmation</a>.`;
+  $('postbtn').disabled=!(account&&clip&&info&&$('privacy').value&&!tooLong&&!(disc&&!own&&!paid));
+  if(tooLong) $('result').innerHTML=`<p class="err">This clip is longer than ${info.max_video_post_duration_sec}s allowed for this account.</p>`;
+}
+['privacy','disclose','b_own','b_paid'].forEach(id=>$(id).onchange=check);
+$('preview').onloadedmetadata=check;
+$('connect').onclick=()=>{
+  const st=crypto.randomUUID();sessionStorage.setItem('state',st);
+  location.href='https://www.tiktok.com/v2/auth/authorize/?'+new URLSearchParams({client_key:cfg.client_key,
+    scope:'user.info.basic,video.upload,video.publish',response_type:'code',redirect_uri:cfg.redirect_uri,state:st});
+};
+$('postbtn').onclick=async()=>{
+  $('postbtn').disabled=true;$('result').innerHTML='<p class="note">Uploading…</p>';
+  const r=await api('/api/post',{open_id:account.open_id,clip:clip.name,title:$('title').value,privacy_level:$('privacy').value,
+    disable_comment:!$('c_comment').checked,disable_duet:!$('c_duet').checked,disable_stitch:!$('c_stitch').checked,
+    brand_organic_toggle:$('b_own').checked,brand_content_toggle:$('b_paid').checked});
+  if(!r.data||!r.data.publish_id){$('result').innerHTML=`<p class="err">${(r.error&&r.error.message)||JSON.stringify(r)}</p>`;check();return}
+  $('result').innerHTML='<p class="ok">Uploaded. TikTok is processing the video; it may take a few minutes to appear on the profile.</p><p class="note" id="st"></p>';
+  for(let i=0;i<40;i++){await new Promise(z=>setTimeout(z,4000));
+    const s=await api('/api/status',{open_id:account.open_id,publish_id:r.data.publish_id});const v=s.data&&s.data.status;
+    $('st').textContent='Status: '+(v||JSON.stringify(s.error));if(v==='PUBLISH_COMPLETE'||v==='FAILED')break}
+  check();
+};
+init();
+</script></body></html>
